@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#3182f6">
+<title>공모주 트래커</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'><defs><linearGradient id='grad' x1='0%' y1='0%' x2='100%' y2='100%'><stop offset='0%' style='stop-color:%233182f6;stop-opacity:1' /><stop offset='100%' style='stop-color:%233182f6;stop-opacity:1' /></linearGradient></defs><rect width='200' height='200' fill='%23ffffff' rx='40'/><circle cx='100' cy='100' r='90' fill='url(%23grad)' opacity='0.1'/><text x='100' y='125' font-family='system-ui, sans-serif' font-size='72' font-weight='800' fill='%233182f6' text-anchor='middle' letter-spacing='-2'>IPO</text></svg>">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#f2f4f6;--card:#fff;--text:#191f28;--text2:#4e5968;--text3:#8b95a1;--text4:#c9cdd2;--blue:#3182f6;--blue-bg:#eff6ff;--red:#ff4747;--red-bg:#fff5f5;--green:#10b981;--purple:#8b5cf6;--border:#f2f4f6;--input-bg:#f8f9fa;--divider:#e5e8eb}
+[data-theme="dark"]{--bg:#17171c;--card:#232329;--text:#e4e4e7;--text2:#a1a1aa;--text3:#71717a;--text4:#52525b;--blue:#60a5fa;--blue-bg:rgba(96,165,250,.12);--red:#f87171;--red-bg:rgba(248,113,113,.12);--green:#34d399;--purple:#a78bfa;--border:#2e2e35;--input-bg:#2a2a31;--divider:#3a3a42}
+html,body{height:100%;font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text);-webkit-tap-highlight-color:transparent;overflow:hidden}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="error-box" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#1a1a1a;color:#ff6b6b;padding:20px;font-size:13px;font-family:monospace;z-index:9999;overflow:auto;white-space:pre-wrap;word-break:break-all"></div>
+<script>
+window.onerror = function(msg, src, line, col, err) {
+  var box = document.getElementById('error-box');
+  box.style.display = 'block';
+  box.textContent = '❌ JS 에러\n\n' + msg + '\n\n파일: ' + src + '\n줄: ' + line + ':' + col + (err ? '\n\n' + err.stack : '');
+  return false;
+};
+window.addEventListener('unhandledrejection', function(e) {
+  var box = document.getElementById('error-box');
+  box.style.display = 'block';
+  box.textContent += '\n\n❌ Promise 에러\n' + (e.reason && e.reason.stack ? e.reason.stack : String(e.reason));
+});
+</script>
+<script>
+// 저장된 테마 적용
+try{var st=localStorage.getItem('ipo_theme');if(st==='dark')document.documentElement.setAttribute('data-theme','dark')}catch(e){}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.10/babel.min.js"></script>
+<script type="text/babel">
+const{useState,useEffect,useMemo,useRef,useCallback}=React;
+const STATUS_LIST=["환불대기","상장대기","매도완료","정산완료"];
+const SM={"환불대기":{bg:"#fff7ed",text:"#c2410c",dot:"#fb923c"},"상장대기":{bg:"#eff6ff",text:"#1d4ed8",dot:"#60a5fa"},"매도완료":{bg:"#f0fdf4",text:"#15803d",dot:"#4ade80"},"정산완료":{bg:"#f8fafc",text:"#475569",dot:"#94a3b8"}};
+const SM_DARK={"환불대기":{bg:"rgba(251,146,60,.12)",text:"#fb923c",dot:"#fb923c"},"상장대기":{bg:"rgba(96,165,250,.12)",text:"#60a5fa",dot:"#60a5fa"},"매도완료":{bg:"rgba(74,222,128,.12)",text:"#4ade80",dot:"#4ade80"},"정산완료":{bg:"rgba(148,163,184,.12)",text:"#94a3b8",dot:"#94a3b8"}};
+const BROKERS=["미래에셋증권","키움증권","KB증권","NH투자증권","삼성증권","한국투자증권","신한투자증권","대신증권","하나증권","메리츠증권","교보증권","유안타증권","IBK투자증권","이베스트투자증권","카카오페이증권","토스증권","기타"];
+const KEY="ipo_v5";
+const EMPTY={date:"",name:"",broker:"",shares:"",ipo_price:"",sell_price:"",fee:"2,000",tax:"",refund:"",interest:"",status:"환불대기",note:""};
+const toNum=v=>Number(String(v).replace(/,/g,""))||0;
+const fmt=v=>{const x=toNum(v);return x?x.toLocaleString("ko-KR"):"-"};
+const calcRow=r=>{const d=toNum(r.shares),e=toNum(r.ipo_price),f=toNum(r.sell_price),h=toNum(r.fee),i=toNum(r.tax),j=e*d,g=f*d,k=g-h-i-j,l=toNum(r.interest),m=k-l;return{g,j,k,m}};
+const pct=(m,b)=>(!b||!m||isNaN(m))?null:((m/b)*100).toFixed(1);
+const saveData=d=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}};
+const loadData=()=>{try{const d=localStorage.getItem(KEY);return d?JSON.parse(d):[]}catch(e){return[]}};
+function getSM(dark){return dark?SM_DARK:SM}
+function dlFile(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();document.body.removeChild(a)}
+function doExportCSV(data){if(!data.length){alert("내보낼 데이터가 없습니다!");return}const hd=["상장일","공모주명","증권사","배정주","확정공모가(원)","매도가격(원)","수수료(원)","제세금(원)","반납원금(원)","대출이자(원)","투자금(원)","매도금(원)","실제수익(원)","최종수익(원)","수익률(%)","진행상태","비고"];const rows=data.map(t=>{const c=calcRow(t),inv=toNum(t.ipo_price)*toNum(t.shares),p=pct(c.m,inv);return[t.date,t.name,t.broker,toNum(t.shares),toNum(t.ipo_price),toNum(t.sell_price),toNum(t.fee),toNum(t.tax),toNum(t.refund),toNum(t.interest),inv,c.g,c.k,c.m,p||"-",t.status,t.note]});const csv="\uFEFF"+[hd.map(x=>`"${x}"`).join(","),...rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(","))].join("\n");dlFile(new Blob([csv],{type:"text/csv;charset=utf-8;"}),"공모주_수익_"+new Date().toISOString().split("T")[0]+".csv")}
+function doExportJSON(data){if(!data.length){alert("내보낼 데이터가 없습니다!");return}dlFile(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),"공모주_백업_"+new Date().toISOString().split("T")[0]+".json")}
+function doImportFile(file){return new Promise((res,rej)=>{const reader=new FileReader();reader.onload=e=>{try{const txt=e.target.result;if(file.name.endsWith(".json")){const d=JSON.parse(txt);if(Array.isArray(d)&&d.length)res(d);else rej(new Error("유효한 JSON이 아닙니다"))}else{const lines=txt.split("\n").filter(l=>l.trim());if(lines.length<2){rej(new Error("유효한 CSV가 아닙니다"));return}const headers=lines[0].replace(/^\uFEFF/,"").split(",").map(x=>x.replace(/"/g,"").trim());const gi=n=>headers.findIndex(x=>x.includes(n));const parsed=[];for(let i=1;i<lines.length;i++){let row=[],cur="",inQ=false;for(let j=0;j<lines[i].length;j++){const ch=lines[i][j];if(ch==='"'){if(inQ&&lines[i][j+1]==='"'){cur+='"';j++}else inQ=!inQ}else if(ch===","&&!inQ){row.push(cur.trim());cur=""}else cur+=ch}row.push(cur.trim());if(row[gi("상장일")]&&row[gi("공모주명")]){parsed.push({id:Date.now()+i,date:row[gi("상장일")],name:row[gi("공모주명")],broker:row[gi("증권사")]||"",shares:row[gi("배정주")]||"",ipo_price:row[gi("확정공모가")]||"",sell_price:row[gi("매도가격")]||"",fee:row[gi("수수료")]||"2,000",tax:row[gi("제세금")]||"",refund:row[gi("반납원금")]||"",interest:row[gi("대출이자")]||"",status:row[gi("진행상태")]||"환불대기",note:row[gi("비고")]||""})}}if(!parsed.length)rej(new Error("데이터 없음"));else res(parsed)}}catch(err){rej(err)}};reader.onerror=()=>rej(new Error("파일 읽기 실패"));reader.readAsText(file)})}
+function CommaInput({value,onChange,placeholder,style:extraStyle}){return<input type="text" inputMode="numeric" style={{...S.input,...(extraStyle||{})}} value={value} placeholder={placeholder} onChange={e=>{const raw=e.target.value.replace(/,/g,"").replace(/[^0-9]/g,"");onChange(raw?Number(raw).toLocaleString("ko-KR"):"")}}/>}
+function BottomSheet({children,onClose}){return<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.4)",zIndex:200,display:"flex",flexDirection:"column",justifyContent:"flex-end"}} onClick={e=>{if(e.target===e.currentTarget)onClose()}}><div style={{background:"var(--card)",borderRadius:"24px 24px 0 0",padding:"24px 20px 44px",maxHeight:"85vh",overflowY:"auto"}}><div style={{width:36,height:4,background:"var(--divider)",borderRadius:2,margin:"0 auto 20px"}}/>{children}</div></div>}
+function StatusPicker({value,onChange,onClose,dark}){const sm=getSM(dark);return<BottomSheet onClose={onClose}><div style={{fontSize:16,fontWeight:700,marginBottom:18}}>진행상태 변경</div>{STATUS_LIST.map(st=><button key={st} onClick={()=>{onChange(st);onClose()}} style={{display:"flex",alignItems:"center",justifyContent:"space-between",width:"100%",padding:"15px 0",background:"none",border:"none",borderBottom:"1px solid var(--border)",cursor:"pointer",fontFamily:"inherit"}}><div style={{display:"flex",alignItems:"center",gap:10}}><div style={{width:10,height:10,borderRadius:"50%",background:sm[st].dot}}/><span style={{fontSize:15,fontWeight:value===st?700:400,color:"var(--text)"}}>{st}</span></div>{value===st&&<span style={{color:"var(--blue)",fontSize:18,fontWeight:700}}>✓</span>}</button>)}</BottomSheet>}
+function ExportPicker({onSelect,onClose}){return<BottomSheet onClose={onClose}><div style={{fontSize:16,fontWeight:700,marginBottom:18}}>📊 어떤 형식으로 추출할까요?</div><button onClick={()=>{onSelect("csv");onClose()}} style={{display:"flex",flexDirection:"column",alignItems:"flex-start",width:"100%",padding:16,background:"var(--input-bg)",border:"none",borderRadius:14,cursor:"pointer",marginBottom:10,fontFamily:"inherit"}}><div style={{fontSize:15,fontWeight:700,marginBottom:4,color:"var(--text)"}}>📊 CSV (엑셀)</div><div style={{fontSize:12,color:"var(--text3)"}}>표 형식 · 엑셀에서 쉽게 확인</div></button><button onClick={()=>{onSelect("json");onClose()}} style={{display:"flex",flexDirection:"column",alignItems:"flex-start",width:"100%",padding:16,background:"var(--input-bg)",border:"none",borderRadius:14,cursor:"pointer",marginBottom:12,fontFamily:"inherit"}}><div style={{fontSize:15,fontWeight:700,marginBottom:4,color:"var(--text)"}}>📋 JSON (완벽 백업)</div><div style={{fontSize:12,color:"var(--text3)"}}>원본 데이터 그대로 · 손실 없음</div></button><button onClick={onClose} style={{width:"100%",padding:15,fontSize:15,fontWeight:600,borderRadius:14,border:"none",cursor:"pointer",background:"var(--bg)",color:"var(--text2)",fontFamily:"inherit"}}>취소</button></BottomSheet>}
+function ImportPicker({onImport,onClose}){const ref=useRef(null);const[busy,setBusy]=useState(false);const handle=async e=>{const f=e.target.files?.[0];if(!f)return;setBusy(true);try{const t=await doImportFile(f);onImport(t);onClose()}catch(err){alert("❌ "+err.message);setBusy(false)}};return<BottomSheet onClose={onClose}><div style={{fontSize:16,fontWeight:700,marginBottom:8}}>📤 백업에서 복구</div><div style={{fontSize:12,color:"var(--text3)",marginBottom:20}}>CSV 또는 JSON 파일을 선택하세요</div><input ref={ref} type="file" accept=".csv,.json" onChange={handle} style={{display:"none"}}/><button onClick={()=>ref.current?.click()} disabled={busy} style={{width:"100%",padding:15,fontSize:15,fontWeight:600,borderRadius:14,border:"none",cursor:"pointer",background:"var(--blue)",color:"#fff",fontFamily:"inherit",marginBottom:8}}>{busy?"불러오는 중...":"📂 파일 선택 (CSV / JSON)"}</button><button onClick={onClose} style={{width:"100%",padding:15,fontSize:15,fontWeight:600,borderRadius:14,border:"none",cursor:"pointer",background:"var(--bg)",color:"var(--text2)",fontFamily:"inherit"}}>취소</button></BottomSheet>}
+function Tooltip({text,dark}){
+  const[show,setShow]=useState(false);
+  return<span style={{position:"relative",display:"inline-flex",alignItems:"center"}}>
+    <button
+      onClick={e=>{e.stopPropagation();setShow(s=>!s)}}
+      onBlur={()=>setTimeout(()=>setShow(false),150)}
+      style={{background:"none",border:"none",padding:"0 2px",cursor:"pointer",lineHeight:1,display:"inline-flex",alignItems:"center"}}
+    ><span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:15,height:15,borderRadius:"50%",border:"1.3px solid var(--text4)",color:"var(--text4)",fontSize:10,fontWeight:800,lineHeight:1,fontFamily:"system-ui,sans-serif",userSelect:"none"}}>?</span></button>
+    {show&&<div style={{position:"absolute",bottom:"calc(100% + 6px)",left:"50%",transform:"translateX(-50%)",background:dark?"#2a2a31":"#1c1c1e",color:"#fff",fontSize:11,padding:"7px 10px",borderRadius:8,whiteSpace:"nowrap",zIndex:300,boxShadow:"0 4px 16px rgba(0,0,0,.3)",pointerEvents:"none",lineHeight:1.5}}>
+      {text}
+      <div style={{position:"absolute",top:"100%",left:"50%",transform:"translateX(-50%)",width:0,height:0,borderLeft:"5px solid transparent",borderRight:"5px solid transparent",borderTop:`5px solid ${dark?"#2a2a31":"#1c1c1e"}`}}/>
+    </div>}
+  </span>
+}
+function StatusCard({trades:tr,dark}){
+  const sm=getSM(dark);
+  const[open,setOpen]=useState(()=>{try{return localStorage.getItem('ipo_status_open')!=='0'}catch(e){return true}});
+  const toggleOpen=()=>{const n=!open;setOpen(n);try{localStorage.setItem('ipo_status_open',n?'1':'0')}catch(e){}};
+  return<div style={S.card}>
+    <button onClick={toggleOpen} style={{display:"flex",alignItems:"center",justifyContent:"space-between",width:"100%",background:"none",border:"none",padding:0,cursor:"pointer",fontFamily:"inherit",marginBottom:open?4:0}}>
+      <span style={{fontSize:13,fontWeight:600,color:"var(--text3)"}}>진행상태별</span>
+      <span style={{fontSize:12,color:"var(--text4)",transform:open?"rotate(180deg)":"rotate(0deg)",transition:"transform .2s"}}>▼</span>
+    </button>
+    {open&&STATUS_LIST.map((st,i)=>{const cnt=tr.filter(t=>t.status===st).length;const sum=tr.filter(t=>t.status===st).reduce((a,t)=>a+((st==="매도완료"||st==="정산완료")?calcRow(t).m:0),0);const isDone=st==="매도완료"||st==="정산완료";const tips={"환불대기":"청약하고 환불금 들어오기 전까지 대기","상장대기":"환불까지 완료되고 본 상장 기다리는 중","매도완료":"매도하고 수익/반납액 미리 계산 (예수금)","정산완료":"수익/반납액 분리하여 현금화 완료"};return<div key={st} style={{borderBottom:i===3?"none":"1px solid var(--border)"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"13px 0"}}><div style={{display:"flex",alignItems:"center",gap:8}}><div style={{width:8,height:8,borderRadius:"50%",background:sm[st].dot}}/><span style={{fontSize:15}}>{st}</span><span style={{fontSize:13,color:"var(--text4)"}}>{cnt}건</span><Tooltip text={tips[st]} dark={dark}/></div>{isDone&&cnt>0&&<span style={{fontSize:15,fontWeight:700,color:sum>=0?"var(--blue)":"var(--red)"}}>{(sum>=0?"+":"")+sum.toLocaleString("ko-KR")}원</span>}</div></div>})}
+  </div>
+}
+
+// ========== 신규 청약 정보 (Google Sheets via gviz API - CORS OK) ==========
+const SHEET_ID="1fraCeviMHQPLlkJ-EZxCkmYBmmNQpJPDBVaYrDj3uis";
+// gviz는 CORS 헤더를 반환해서 file:// 에서도 동작함 (CSV export는 CORS 막힘)
+const SHEET_GVIZ_URL=`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&headers=1`;
+const SHEET_CACHE_KEY="ipo_newipo_cache_v2";
+const SHEET_CACHE_TTL=5*60*1000; // 5분
+
+// gviz 응답은 `/*O_o*/\ngoogle.visualization.Query.setResponse({...});` 형태
+// JSON 부분만 추출해서 파싱
+function parseGviz(txt){
+  const m=txt.match(/setResponse\(([\s\S]+)\);?\s*$/);
+  if(!m)throw new Error("시트 응답 형식이 예상과 다릅니다");
+  const json=JSON.parse(m[1]);
+  if(json.status==="error"){
+    const msg=(json.errors&&json.errors[0]&&json.errors[0].detailed_message)||"시트 접근 거부";
+    throw new Error(msg);
+  }
+  const tbl=json.table;
+  if(!tbl||!tbl.cols||!tbl.rows)return[];
+  // 컬럼 라벨을 헤더로 사용 (첫 행을 헤더로 지정한 경우 label에 들어옴)
+  const headers=tbl.cols.map(c=>c.label||c.id||"");
+  return tbl.rows.map(r=>{
+    const row={};
+    (r.c||[]).forEach((cell,i)=>{
+      const h=headers[i];if(!h)return;
+      if(cell===null||cell===undefined){row[h]="";return}
+      // 날짜는 f(formatted)가 더 유용하고, 숫자/불리언은 v(value)가 깔끔함
+      if(cell.f!==undefined&&cell.f!==null&&cell.f!=="")row[h]=String(cell.f);
+      else if(cell.v===null||cell.v===undefined)row[h]="";
+      else row[h]=String(cell.v);
+    });
+    return row;
+  });
+}
+// 날짜 문자열 → Date (YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD / gviz Date(2026,3,21) 모두 허용)
+function parseDate(s){
+  if(!s)return null;
+  const str=String(s);
+  // gviz 원본 Date 객체 형태
+  let m=str.match(/Date\((\d{4}),(\d{1,2}),(\d{1,2})/);
+  if(m)return new Date(Number(m[1]),Number(m[2]),Number(m[3])); // gviz는 월이 0-based라 그대로 사용
+  m=str.match(/(\d{4})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})/);
+  if(!m)return null;
+  return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]));
+}
+function fmtKDate(d){
+  if(!d)return"-";
+  const dow=["일","월","화","수","목","금","토"][d.getDay()];
+  return`${d.getFullYear()}. ${d.getMonth()+1}. ${d.getDate()}(${dow})`;
+}
+function fmtMoney(v){
+  const n=Number(String(v||"").replace(/[^0-9.-]/g,""));
+  if(!n||isNaN(n))return"-";
+  return n.toLocaleString("ko-KR")+"원";
+}
+function isActive(v){
+  const s=String(v||"").trim().toUpperCase();
+  return s==="TRUE"||s==="T"||s==="Y"||s==="YES"||s==="1"||s==="O";
+}
+
+function NewIpoCard({dark,onAddTrade}){
+  const[items,setItems]=useState(null); // null=로딩, []=없음, [...]=있음
+  const[err,setErr]=useState(null);
+  const[open,setOpen]=useState(true);
+  const[refreshKey,setRefreshKey]=useState(0);
+  const[loadedAt,setLoadedAt]=useState(null);
+
+  useEffect(()=>{
+    let alive=true;
+    const load=async(force)=>{
+      setErr(null);
+      // 캐시 확인
+      if(!force){
+        try{
+          const raw=sessionStorage.getItem(SHEET_CACHE_KEY);
+          if(raw){
+            const c=JSON.parse(raw);
+            if(c.t&&Date.now()-c.t<SHEET_CACHE_TTL&&Array.isArray(c.rows)){
+              if(alive){setItems(filterActive(c.rows));setLoadedAt(c.t)}
+              return;
+            }
+          }
+        }catch(e){}
+      }
+      setItems(null);
+      try{
+        const res=await fetch(SHEET_GVIZ_URL,{cache:"no-store"});
+        if(!res.ok)throw new Error("시트 불러오기 실패 ("+res.status+")");
+        const txt=await res.text();
+        const rows=parseGviz(txt);
+        try{sessionStorage.setItem(SHEET_CACHE_KEY,JSON.stringify({t:Date.now(),rows}))}catch(e){}
+        if(alive){setItems(filterActive(rows));setLoadedAt(Date.now())}
+      }catch(e){
+        if(alive){setErr(e.message||"불러오기 오류");setItems([])}
+      }
+    };
+    load(refreshKey>0);
+    return()=>{alive=false};
+  },[refreshKey]);
+
+  function filterActive(rows){
+    // 오늘 00:00 기준
+    const today=new Date();today.setHours(0,0,0,0);
+    return rows.filter(r=>{
+      if(!isActive(r["활성화"]))return false;
+      const s=parseDate(r["청약시작일"]);
+      const e=parseDate(r["청약마감일"]);
+      if(!s||!e)return false;
+      // 마감일은 그 날 23:59까지 포함
+      const eEnd=new Date(e);eEnd.setHours(23,59,59,999);
+      return today>=s&&today<=eEnd;
+    });
+  }
+
+  const count=items?items.length:0;
+
+  return<div style={{...S.card,border:"1.5px dashed var(--blue)",background:dark?"rgba(96,165,250,.06)":"#f5faff"}}>
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:open?12:0}}>
+      <div onClick={()=>setOpen(o=>!o)} style={{flex:1,display:"flex",alignItems:"center",gap:8,cursor:"pointer",userSelect:"none"}}>
+        <span style={{display:"inline-block",fontSize:10,fontWeight:800,padding:"3px 7px",borderRadius:6,background:"var(--blue)",color:"#fff",letterSpacing:.3}}>New</span>
+        <span style={{fontSize:14,fontWeight:700,color:"var(--text)"}}>신규 청약 정보</span>
+        {count>0&&<span style={{fontSize:11,color:"var(--blue)",fontWeight:700}}>{count}건</span>}
+        <span style={{marginLeft:"auto",fontSize:12,color:"var(--text4)",transform:open?"rotate(180deg)":"rotate(0deg)",transition:"transform .2s"}}>▼</span>
+      </div>
+      <button onClick={e=>{e.stopPropagation();setRefreshKey(k=>k+1)}} style={{background:"var(--input-bg)",border:"none",borderRadius:8,width:28,height:28,fontSize:12,cursor:"pointer",marginLeft:8,color:"var(--text3)"}} title="새로고침">↻</button>
+    </div>
+    {open&&<>
+      {items===null&&<div style={{padding:"18px 0",textAlign:"center",color:"var(--text3)",fontSize:13}}>불러오는 중...</div>}
+      {items&&items.length===0&&!err&&<div style={{padding:"18px 0",textAlign:"center",color:"var(--text4)",fontSize:12}}>현재 청약 진행 중인 종목이 없어요</div>}
+      {err&&<div style={{padding:"12px",background:"var(--red-bg)",borderRadius:10,fontSize:12,color:"var(--red)"}}>⚠️ {err}<div style={{marginTop:4,color:"var(--text3)",fontSize:11}}>시트 공유 설정이 '링크 있는 모든 사용자 (뷰어)' 인지 확인해주세요</div></div>}
+      {items&&items.length>0&&<div style={{display:"flex",flexDirection:"column",gap:10}}>
+        {items.map((r,idx)=><NewIpoItem key={idx} row={r} dark={dark} onAddTrade={onAddTrade}/>)}
+      </div>}
+      {loadedAt&&<div style={{marginTop:10,fontSize:10,color:"var(--text4)",textAlign:"right"}}>업데이트: {new Date(loadedAt).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})}</div>}
+    </>}
+  </div>
+}
+
+
+function NewIpoItem({row,dark,onAddTrade}){
+  const close=parseDate(row["청약마감일"]);
+  const listing=parseDate(row["상장일"]);
+  const brokerList=(row["증권사"]||"").split(/[,/·;]/).map(s=>s.trim()).filter(Boolean);
+  const deposits=[
+    ["균등",row["증거금_균등"]],
+    ["균등+1주",row["증거금_균등1"]],
+    ["균등+2주",row["증거금_균등2"]],
+    ["균등+3주",row["증거금_균등3"]],
+  ].filter(([,v])=>Number(String(v||"").replace(/[^0-9.-]/g,""))>0);
+
+  const instComp=row["기관경쟁률"]?String(row["기관경쟁률"]).trim():"";
+  const lockupRate=row["의무확약률"]?String(row["의무확약률"]).trim():"";
+  const sector=row["업종"]?String(row["업종"]).trim():"";
+
+  return<div style={{background:"var(--card)",borderRadius:12,padding:"14px 14px",border:"1px solid var(--divider)"}}>
+    {/* 헤더: 종목명 + 상장일 (빨간색) */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+      <div style={{fontSize:17,fontWeight:800,color:"var(--text)"}}>{row["종목명"]||"-"}</div>
+      {listing&&<div style={{fontSize:11,color:"var(--red)",background:dark?"rgba(248,113,113,.12)":"#fff5f5",padding:"3px 8px",borderRadius:6,fontWeight:700}}>상장 {listing.getMonth()+1}/{listing.getDate()}</div>}
+    </div>
+    {/* 기본 정보 그리드 */}
+    <div style={{display:"grid",gridTemplateColumns:"auto 1fr",gap:"6px 10px",fontSize:12,marginBottom:10}}>
+      {sector&&<><div style={{color:"var(--text3)"}}>업종</div><div style={{color:"var(--text)",fontWeight:500}}>{sector}</div></>}
+      {brokerList.length>0&&<><div style={{color:"var(--text3)"}}>증권사</div><div style={{color:"var(--text)",fontWeight:600}}>{brokerList.join(", ")}</div></>}
+      {row["공모가"]&&<><div style={{color:"var(--text3)"}}>공모가</div><div style={{color:"var(--red)",fontWeight:700}}>{fmtMoney(row["공모가"])}</div></>}
+      {instComp&&<><div style={{color:"var(--text3)",display:"flex",alignItems:"center",gap:2}}>기관경쟁률<Tooltip text={"높을수록 좋음 (1000:1 이상 추천)"} dark={dark}/></div><div style={{color:"var(--text)",fontWeight:600}}>{instComp}</div></>}
+      {lockupRate&&<><div style={{color:"var(--text3)",display:"flex",alignItems:"center",gap:2}}>의무확약률<Tooltip text={"높을수록 좋음 (10% 이상 추천)"} dark={dark}/></div><div style={{color:"var(--text)",fontWeight:600}}>{lockupRate}</div></>}
+      {close&&<><div style={{color:"var(--text3)"}}>청약마감</div><div style={{color:"var(--red)",fontWeight:700}}>{fmtKDate(close)}</div></>}
+    </div>
+    {/* 증거금 */}
+    {deposits.length>0&&<div style={{background:"var(--input-bg)",borderRadius:10,padding:"10px 12px",marginBottom:row["한줄코멘트"]||onAddTrade?10:0}}>
+      <div style={{fontSize:11,color:"var(--text3)",fontWeight:600,marginBottom:6}}>💰 증거금</div>
+      <div style={{display:"flex",flexDirection:"column",gap:4}}>
+        {deposits.map(([label,val])=><div key={label} style={{display:"flex",justifyContent:"space-between",fontSize:12}}>
+          <span style={{color:"var(--text2)"}}>{label}</span>
+          <span style={{color:"var(--text)",fontWeight:600}}>{fmtMoney(val)}</span>
+        </div>)}
+      </div>
+    </div>}
+    {/* 한줄 코멘트 */}
+    {row["한줄코멘트"]&&<div style={{fontSize:12,color:dark?"#fde68a":"#92400e",background:dark?"rgba(251,191,36,.08)":"#fffbeb",border:`1px solid ${dark?"rgba(251,191,36,.25)":"#fde68a"}`,borderRadius:10,padding:"8px 10px",lineHeight:1.45,marginBottom:10}}>
+      💬 {row["한줄코멘트"]}
+    </div>}
+    {/* 새 거래에 추가하기 버튼 */}
+    {onAddTrade&&<button onClick={()=>onAddTrade(row)} style={{width:"100%",padding:"11px 0",fontSize:13,fontWeight:700,borderRadius:10,border:"none",cursor:"pointer",background:"var(--blue)",color:"#fff",fontFamily:"inherit",letterSpacing:-.3}}>+ 새 거래에 추가하기</button>}
+  </div>
+}
+
+const S={card:{background:"var(--card)",borderRadius:16,padding:20,marginBottom:10},input:{width:"100%",boxSizing:"border-box",padding:"12px 12px",fontSize:14,border:"none",borderRadius:10,background:"var(--input-bg)",color:"var(--text)",outline:"none",fontFamily:"inherit"},select:{width:"100%",boxSizing:"border-box",padding:"12px 12px",fontSize:14,border:"none",borderRadius:10,background:"var(--input-bg)",color:"var(--text)",outline:"none",appearance:"none",fontFamily:"inherit",backgroundImage:"url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238b95a1' d='M6 8L1 3h10z'/%3E%3C/svg%3E\")",backgroundRepeat:"no-repeat",backgroundPosition:"right 14px center"},label:{fontSize:11,color:"var(--text3)",fontWeight:500,display:"block",marginBottom:4},btn:v=>({flex:1,padding:15,fontSize:15,fontWeight:600,borderRadius:14,border:"none",cursor:"pointer",fontFamily:"inherit",background:v==="p"?"var(--blue)":v==="d"?"var(--red)":"var(--bg)",color:v==="s"?"var(--text2)":"#fff"}),chip:(st,active,dark)=>{const sm=getSM(dark);return{display:"inline-flex",alignItems:"center",gap:5,fontSize:12,padding:"4px 10px",borderRadius:20,background:active?sm[st]?.bg||"var(--blue-bg)":"var(--bg)",color:active?sm[st]?.text||"var(--blue)":"var(--text3)",fontWeight:active?600:400,cursor:"pointer",border:"none",whiteSpace:"nowrap",fontFamily:"inherit"}}};
+
+function CalendarTab({trades:tr,onEdit,dark}){
+const sm=getSM(dark);
+const[cY,setCY]=useState(new Date().getFullYear());
+const[cM,setCM]=useState(new Date().getMonth());
+const[sel,setSel]=useState(null);
+const[monthListOpen,setMonthListOpen]=useState(true);
+const dim=new Date(cY,cM+1,0).getDate();
+const fdow=new Date(cY,cM,1).getDay();
+const todayStr=useMemo(()=>{const n=new Date();return`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,"0")}-${String(n.getDate()).padStart(2,"0")}`},[]);
+const byDate=useMemo(()=>{const m={};tr.forEach(t=>{if(t.date){if(!m[t.date])m[t.date]=[];m[t.date].push(t)}});return m},[tr]);
+const prev=()=>{if(cM===0){setCM(11);setCY(y=>y-1)}else setCM(m=>m-1);setSel(null)};
+const next=()=>{if(cM===11){setCM(0);setCY(y=>y+1)}else setCM(m=>m+1);setSel(null)};
+const cells=[];for(let i=0;i<fdow;i++)cells.push(null);for(let d=1;d<=dim;d++)cells.push(d);
+const selTrades=sel?(byDate[sel]||[]):[];
+const monthKey=`${cY}-${String(cM+1).padStart(2,"0")}`;
+const monthTr=tr.filter(t=>t.date&&t.date.startsWith(monthKey)).slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
+const doneTr=monthTr.filter(t=>t.status==="매도완료"||t.status==="정산완료");
+const mp=doneTr.reduce((a,t)=>a+calcRow(t).m,0);
+const pc=monthTr.filter(t=>t.status==="환불대기"||t.status==="상장대기").length;
+
+const renderTradeItem=(t)=>{const{m}=calcRow(t);const isDone=t.status==="매도완료"||t.status==="정산완료";return<div key={t.id} style={{...S.card,cursor:"pointer"}} onClick={()=>onEdit(t)}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><div><div style={{fontSize:15,fontWeight:700,marginBottom:2}}>{t.name}</div><div style={{fontSize:12,color:"var(--text3)"}}>{t.broker} · {fmt(t.shares)}주</div></div><div style={{textAlign:"right"}}><div style={{display:"inline-flex",alignItems:"center",gap:4,padding:"3px 8px",borderRadius:12,background:sm[t.status].bg}}><div style={{width:6,height:6,borderRadius:"50%",background:sm[t.status].dot}}/><span style={{fontSize:11,color:sm[t.status].text,fontWeight:600}}>{t.status}</span></div>{isDone&&<div style={{fontSize:14,fontWeight:700,color:m>=0?"var(--blue)":"var(--red)",marginTop:4}}>{(m>=0?"+":"")+m.toLocaleString("ko-KR")}원</div>}</div></div></div>};
+
+return<><div style={{...S.card,padding:"16px 20px"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}><button onClick={prev} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",padding:"4px 12px",color:"var(--text3)"}}>‹</button><div style={{fontSize:17,fontWeight:700}}>{cY}년 {cM+1}월</div><button onClick={next} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",padding:"4px 12px",color:"var(--text3)"}}>›</button></div><div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",marginBottom:4}}>{["일","월","화","수","목","금","토"].map((d,i)=><div key={d} style={{textAlign:"center",fontSize:11,fontWeight:600,padding:"6px 0",color:i===0?"var(--red)":i===6?"#60a5fa":"var(--text3)"}}>{d}</div>)}</div><div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>{cells.map((day,idx)=>{if(day===null)return<div key={"e"+idx}/>;const ds=`${cY}-${String(cM+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;const has=byDate[ds];const isToday=ds===todayStr;const isSel=ds===sel;const dow=idx%7;return<button key={ds} onClick={()=>setSel(isSel?null:ds)} style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"8px 2px",minHeight:44,background:isSel?"var(--blue)":isToday?"var(--blue-bg)":"transparent",border:"none",borderRadius:10,cursor:"pointer",fontFamily:"inherit"}}><span style={{fontSize:13,fontWeight:isToday||isSel?700:400,color:isSel?"#fff":isToday?"var(--blue)":dow===0?"var(--red)":dow===6?"#60a5fa":"var(--text)"}}>{day}</span>{has&&<div style={{display:"flex",gap:2,marginTop:3}}>{has.slice(0,3).map((t,i)=><div key={i} style={{width:5,height:5,borderRadius:"50%",background:isSel?"rgba(255,255,255,.8)":sm[t.status].dot}}/>)}</div>}</button>})}</div></div>
+
+{/* 날짜 선택 시 해당 날짜 거래 표시 */}
+{sel&&<><div style={{padding:"8px 4px",fontSize:13,fontWeight:600,color:"var(--text3)"}}>📅 {sel} ({selTrades.length}건)</div>{!selTrades.length?<div style={{...S.card,textAlign:"center",padding:"30px 0",color:"var(--text4)"}}><div style={{fontSize:28,marginBottom:8}}>📭</div><div style={{fontSize:13}}>이 날짜에 거래가 없어요</div></div>:selTrades.map(renderTradeItem)}</>}
+
+{/* 날짜 미선택 시 월 요약 + 월간 거래목록 */}
+{!sel&&<>
+<div style={S.card}><div style={{fontSize:13,fontWeight:600,color:"var(--text3)",marginBottom:12}}>📊 {cM+1}월 요약</div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}><div style={{textAlign:"center",borderRadius:12,padding:"14px 8px",background:"var(--input-bg)"}}><div style={{fontSize:11,color:"var(--text3)",marginBottom:4}}>총 거래</div><div style={{fontSize:18,fontWeight:700}}>{monthTr.length}건</div></div><div style={{textAlign:"center",borderRadius:12,padding:"14px 8px",background:mp>=0?"var(--blue-bg)":"var(--red-bg)"}}><div style={{fontSize:11,color:"var(--text3)",marginBottom:4}}>수익</div><div style={{fontSize:16,fontWeight:700,color:mp>=0?"var(--blue)":"var(--red)"}}>{mp===0?"-":(mp>0?"+":"")+Math.round(mp/10000)+"만"}</div></div><div style={{textAlign:"center",borderRadius:12,padding:"14px 8px",background:"rgba(251,146,60,.08)"}}><div style={{fontSize:11,color:"var(--text3)",marginBottom:4}}>진행중</div><div style={{fontSize:18,fontWeight:700,color:"#fb923c"}}>{pc}건</div></div></div></div>
+
+{/* 월간 거래목록 토글 */}
+<button onClick={()=>setMonthListOpen(o=>!o)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",width:"100%",padding:"10px 4px",background:"none",border:"none",cursor:"pointer",fontFamily:"inherit"}}><span style={{fontSize:13,fontWeight:600,color:"var(--text3)"}}>📋 {cM+1}월 거래목록 ({monthTr.length}건)</span><span style={{fontSize:14,color:"var(--text4)",transform:monthListOpen?"rotate(180deg)":"rotate(0deg)",transition:"transform .2s"}}>▼</span></button>
+{monthListOpen&&<>{!monthTr.length?<div style={{...S.card,textAlign:"center",padding:"30px 0",color:"var(--text4)"}}><div style={{fontSize:28,marginBottom:8}}>📭</div><div style={{fontSize:13}}>이 달에 거래가 없어요</div></div>:monthTr.map(renderTradeItem)}</>}
+</>}
+</>}
+
+function App(){
+const[trades,setTrades]=useState(()=>loadData());
+const[tab,setTab]=useState("dashboard");
+const[form,setForm]=useState(EMPTY);
+const[editId,setEditId]=useState(null);
+const[showForm,setShowForm]=useState(false);
+const[deleteId,setDeleteId]=useState(null);
+const[filterStatus,setFilterStatus]=useState("전체");
+const[editYear,setEditYear]=useState(false);
+const[year,setYear]=useState(()=>new Date().getFullYear());
+const[statusPickFor,setStatusPickFor]=useState(null);
+const[showExport,setShowExport]=useState(false);
+const[showImport,setShowImport]=useState(false);
+const[showSettings,setShowSettings]=useState(false);
+const[dark,setDark]=useState(()=>{try{return localStorage.getItem('ipo_theme')==='dark'}catch(e){return false}});
+
+const toggleTheme=()=>{const next=!dark;setDark(next);document.documentElement.setAttribute('data-theme',next?'dark':'');try{localStorage.setItem('ipo_theme',next?'dark':'light')}catch(e){}};
+
+useEffect(()=>{saveData(trades)},[trades]);
+useEffect(()=>{if("Notification"in window&&Notification.permission==="default")Notification.requestPermission()},[]);
+
+// 반납원금 자동계산 (확정공모가 x 배정주, 수동 입력 안했을 때)
+const autoRefund=useMemo(()=>{const v=toNum(form.ipo_price)*toNum(form.shares);return v?v.toLocaleString("ko-KR"):"";},[form.ipo_price,form.shares]);
+
+const monthly=useMemo(()=>{const m=Array(12).fill(0);trades.forEach(t=>{if((t.status==="정산완료"||t.status==="매도완료")&&t.date&&new Date(t.date).getFullYear()===year)m[new Date(t.date).getMonth()]+=calcRow(t).m||0});return m},[trades,year]);
+const totalProfit=monthly.reduce((a,b)=>a+b,0);
+const filtered=(filterStatus==="전체"?trades:trades.filter(t=>t.status===filterStatus)).slice().sort((a,b)=>new Date(b.date||0)-new Date(a.date||0));
+const totFiltered=filtered.reduce((a,t)=>{const{m}=calcRow(t);return(t.status==="환불대기"||t.status==="상장대기")?a:a+m},0);
+const maxBar=Math.max(...monthly.map(Math.abs),1);
+const c=calcRow(form);
+const sm=getSM(dark);
+
+const openAdd=()=>{setForm(EMPTY);setEditId(null);setShowForm(true)};
+const openAddFromIpo=row=>{
+  // 증권사 첫번째 값만 추출
+  const brokerList=(row["증권사"]||"").split(/[,/·;]/).map(s=>s.trim()).filter(Boolean);
+  const broker=brokerList[0]||"";
+  // broker가 BROKERS 목록에 있으면 그대로, 없으면 '기타'
+  const brokerVal=BROKERS.includes(broker)?broker:(broker?"기타":"");
+  // 상장일 포맷 변환: parseDate → YYYY-MM-DD
+  const listingD=parseDate(row["상장일"]);
+  const dateStr=listingD?`${listingD.getFullYear()}-${String(listingD.getMonth()+1).padStart(2,"0")}-${String(listingD.getDate()).padStart(2,"0")}`:"";
+  // 공모가 숫자 추출
+  const ipoPriceRaw=Number(String(row["공모가"]||"").replace(/[^0-9.-]/g,""));
+  const ipoPriceStr=ipoPriceRaw?ipoPriceRaw.toLocaleString("ko-KR"):"";
+  setForm({...EMPTY,name:row["종목명"]||"",date:dateStr,broker:brokerVal,ipo_price:ipoPriceStr,status:"환불대기"});
+  setEditId(null);
+  setShowForm(true);
+};
+const openEdit=t=>{setForm({...t});setEditId(t.id);setShowForm(true)};
+const hfc=(k,v)=>setForm(f=>({...f,[k]:v}));
+const handleSave=()=>{
+  if(!form.name||!form.date)return;
+  // 반납원금 자동채우기: 수동 입력 안했으면 자동계산값 넣기
+  let finalForm={...form};
+  if(!toNum(form.refund)&&autoRefund){finalForm.refund=autoRefund}
+  if(editId!==null)setTrades(ts=>ts.map(t=>t.id===editId?{...finalForm,id:editId}:t));
+  else setTrades(ts=>[{...finalForm,id:Date.now()},...ts]);
+  setShowForm(false);setEditId(null);
+};
+const handleDelete=id=>{setTrades(ts=>ts.filter(t=>t.id!==id));setDeleteId(null)};
+const quickStatus=(id,st)=>{setTrades(ts=>ts.map(t=>t.id===id?{...t,status:st}:t));setStatusPickFor(null)};
+const handleImport=imported=>{if(trades.length>0){if(confirm(`기존 ${trades.length}건 있어요.\n[확인] 병합 / [취소] 덮어쓰기`))setTrades(ts=>[...imported,...ts]);else setTrades(imported)}else setTrades(imported);alert(`✅ ${imported.length}건 가져왔어요!`)};
+const handleExport=type=>{type==="csv"?doExportCSV(trades):doExportJSON(trades)};
+
+return<div style={{display:"flex",flexDirection:"column",height:"100vh",maxWidth:480,margin:"0 auto",background:"var(--bg)"}}>
+
+{/* ===== 상단 헤더 (컴팩트) ===== */}
+<div style={{background:"var(--card)",padding:"12px 20px 0",borderBottom:"1px solid var(--border)",flexShrink:0}}>
+{/* 1행: 연도 타이틀 + 아이콘 버튼들 */}
+<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+  <div style={{fontSize:13,color:"var(--text3)",fontWeight:500,display:"flex",alignItems:"center",gap:5}}>
+    {editYear?<input type="number" defaultValue={year} autoFocus onBlur={e=>{setYear(Number(e.target.value)||year);setEditYear(false)}} onKeyDown={e=>{if(e.key==="Enter"){setYear(Number(e.target.value)||year);setEditYear(false)}}} style={{width:58,fontSize:13,border:"none",borderBottom:"1.5px solid var(--blue)",outline:"none",background:"transparent",color:"var(--blue)",fontWeight:700,padding:"0 2px",fontFamily:"inherit"}}/>:<span onClick={()=>setEditYear(true)} style={{cursor:"pointer",color:"var(--blue)",fontWeight:700,borderBottom:"1px dashed #93c5fd"}}>{year}년</span>}
+    <span>공모주 수익 현황</span>
+  </div>
+  <div style={{display:"flex",gap:6}}>
+    <button onClick={toggleTheme} style={{background:"var(--input-bg)",border:"none",borderRadius:10,width:34,height:34,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}} title={dark?"라이트 모드":"다크 모드"}>{dark?"☀️":"🌙"}</button>
+    <button onClick={()=>setShowSettings(true)} style={{background:"var(--input-bg)",border:"none",borderRadius:10,width:34,height:34,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}} title="설정">⚙️</button>
+  </div>
+</div>
+{/* 2행: 수익금 + 새 거래 추가 버튼 */}
+<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+  <div>
+    <div style={{fontSize:24,fontWeight:800,letterSpacing:-.5,color:totalProfit<0?"var(--red)":"var(--text)"}}>{totalProfit===0?"0원":(totalProfit>0?"+":"")+totalProfit.toLocaleString("ko-KR")+"원"}</div>
+    <div style={{fontSize:11,color:"var(--text3)",marginTop:1}}>완료 {trades.filter(t=>t.status==="정산완료"||t.status==="매도완료").length}건 · 진행중 {trades.filter(t=>t.status==="환불대기"||t.status==="상장대기").length}건</div>
+  </div>
+  <button onClick={openAdd} style={{background:"var(--blue)",color:"#fff",border:"none",borderRadius:10,padding:"8px 14px",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit",flexShrink:0,whiteSpace:"nowrap"}}>+ 새 거래</button>
+</div>
+{/* 3행: 탭 */}
+<div style={{display:"flex",marginTop:6}}>{[["dashboard","홈"],["calendar","달력"],["list","거래목록"]].map(([v,l])=><button key={v} onClick={()=>setTab(v)} style={{flex:1,padding:"9px 0",fontSize:14,fontWeight:tab===v?700:500,color:tab===v?"var(--blue)":"var(--text3)",background:"none",border:"none",borderBottom:tab===v?"2.5px solid var(--blue)":"2.5px solid transparent",cursor:"pointer",fontFamily:"inherit"}}>{l}</button>)}</div>
+</div>
+
+{/* ===== 메인 콘텐츠 ===== */}
+<div style={{padding:"12px 14px 60px",overflowY:"auto",flex:1,WebkitOverflowScrolling:"touch"}}>
+
+{tab==="dashboard"&&<><div style={S.card}><div style={{fontSize:13,fontWeight:600,color:"var(--text3)",marginBottom:16}}>월별 수익</div><div style={{display:"flex",alignItems:"flex-end",gap:3,height:90}}>{monthly.map((v,i)=>{const ht=v===0?2:Math.max(4,(Math.abs(v)/maxBar)*72);return<div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}><div style={{fontSize:8,color:"var(--text4)",height:12,display:"flex",alignItems:"flex-end"}}>{v&&Math.abs(v)>=10000?Math.round(v/10000)+"만":""}</div><div style={{width:"100%",height:ht,background:v>=0?"var(--blue)":"#ff6b6b",borderRadius:"3px 3px 0 0",opacity:v===0?.15:1}}/><div style={{fontSize:9,color:"var(--text4)"}}>{i+1}</div></div>})}</div></div><StatusCard trades={trades} dark={dark}/><NewIpoCard dark={dark} onAddTrade={openAddFromIpo}/></>}
+
+{tab==="calendar"&&<CalendarTab trades={trades} onEdit={openEdit} dark={dark}/>}
+
+{tab==="list"&&<><div style={{display:"flex",gap:6,marginBottom:12,overflowX:"auto",paddingBottom:4}}>{["전체",...STATUS_LIST].map(s=><button key={s} onClick={()=>setFilterStatus(s)} style={S.chip(s==="전체"?"매도완료":s,filterStatus===s,dark)}>{s}</button>)}</div>{filtered.length>0&&<div style={{...S.card,padding:"14px 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontSize:13,color:"var(--text3)"}}>{filtered.length}건</span><span style={{fontSize:16,fontWeight:700,color:totFiltered>=0?"var(--blue)":"var(--red)"}}>{totFiltered===0?"집계 대기중":(totFiltered>0?"+":"")+totFiltered.toLocaleString("ko-KR")+"원"}</span></div>}{!filtered.length&&<div style={{textAlign:"center",padding:"60px 0",color:"var(--text4)"}}><div style={{fontSize:40,marginBottom:12}}>📭</div><div style={{fontSize:14}}>거래 내역이 없어요</div></div>}{filtered.map(t=>{const{m}=calcRow(t);const base=toNum(t.ipo_price)*toNum(t.shares);const p=pct(m,base);const isDone=t.status==="매도완료"||t.status==="정산완료";const isPending=t.status==="환불대기"||t.status==="상장대기";return<div key={t.id} style={S.card}><div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:12}}><div><div style={{fontSize:17,fontWeight:700,marginBottom:3}}>{t.name}</div><div style={{fontSize:12,color:"var(--text3)"}}>{t.date} · {t.broker} · {fmt(t.shares)}주</div></div><button onClick={()=>setStatusPickFor(t.id)} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 10px",borderRadius:20,background:sm[t.status].bg,border:"none",cursor:"pointer"}}><div style={{width:7,height:7,borderRadius:"50%",background:sm[t.status].dot}}/><span style={{fontSize:12,color:sm[t.status].text,fontWeight:600}}>{t.status}</span><span style={{fontSize:10,color:sm[t.status].text,opacity:.6}}>▼</span></button></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2,background:"var(--input-bg)",borderRadius:12,overflow:"hidden",marginBottom:12}}>{[["공모가",fmt(t.ipo_price)+"원"],["배정주",fmt(t.shares)+"주"],["매도가",t.sell_price?fmt(t.sell_price)+"원":"-"],["수수료",fmt(t.fee)+"원"]].map(([l,v])=><div key={l} style={{padding:"10px 12px",background:"var(--card)"}}><div style={{fontSize:11,color:"var(--text3)",marginBottom:2}}>{l}</div><div style={{fontSize:13,fontWeight:600}}>{v}</div></div>)}</div>{isDone&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:m>=0?"var(--blue-bg)":"var(--red-bg)",borderRadius:12,padding:"12px 16px",marginBottom:12}}><div><div style={{fontSize:11,color:"var(--text3)",marginBottom:2}}>최종수익</div><div style={{fontSize:20,fontWeight:800,color:m>=0?"var(--blue)":"var(--red)"}}>{(m>=0?"+":"")+m.toLocaleString("ko-KR")}원</div></div>{p&&<div style={{textAlign:"right"}}><div style={{fontSize:11,color:"var(--text3)",marginBottom:2}}>수익률</div><div style={{fontSize:20,fontWeight:800,color:Number(p)>=0?"var(--blue)":"var(--red)"}}>{(Number(p)>=0?"+":"")+p}%</div></div>}</div>}{isPending&&base>0&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:"var(--input-bg)",borderRadius:12,padding:"12px 16px",marginBottom:12}}><div><div style={{fontSize:11,color:"var(--text3)",marginBottom:2}}>청약원금</div><div style={{fontSize:18,fontWeight:700}}>{base.toLocaleString("ko-KR")}원</div></div><div style={{textAlign:"right"}}><div style={{fontSize:11,color:"var(--text3)",marginBottom:2}}>상태</div><div style={{fontSize:13,fontWeight:600,color:sm[t.status].text}}>{t.status==="환불대기"?"환불 대기중":"상장 대기중"}</div></div></div>}<div style={{display:"flex",gap:8}}><button onClick={()=>openEdit(t)} style={{...S.btn("s"),padding:11,fontSize:13}}>수정</button><button onClick={()=>setDeleteId(t.id)} style={{...S.btn("s"),padding:11,fontSize:13,color:"var(--red)"}}>삭제</button></div></div>})}</>}
+</div>
+
+{/* ===== 모달들 ===== */}
+{statusPickFor&&<StatusPicker value={trades.find(t=>t.id===statusPickFor)?.status} onChange={st=>quickStatus(statusPickFor,st)} onClose={()=>setStatusPickFor(null)} dark={dark}/>}
+{showExport&&<ExportPicker onSelect={handleExport} onClose={()=>setShowExport(false)}/>}
+{showImport&&<ImportPicker onImport={handleImport} onClose={()=>setShowImport(false)}/>}
+{showSettings&&<BottomSheet onClose={()=>setShowSettings(false)}><div style={{fontSize:16,fontWeight:700,marginBottom:18}}>⚙️ 설정</div>{trades.length>0&&<button onClick={()=>{setShowSettings(false);setTimeout(()=>setShowExport(true),200)}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"14px 0",background:"none",border:"none",borderBottom:"1px solid var(--border)",cursor:"pointer",fontFamily:"inherit"}}><span style={{fontSize:20}}>📥</span><div style={{textAlign:"left"}}><div style={{fontSize:15,fontWeight:600,color:"var(--text)"}}>데이터 추출</div><div style={{fontSize:12,color:"var(--text3)"}}>CSV 또는 JSON으로 내보내기</div></div></button>}<button onClick={()=>{setShowSettings(false);setTimeout(()=>setShowImport(true),200)}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"14px 0",background:"none",border:"none",borderBottom:"1px solid var(--border)",cursor:"pointer",fontFamily:"inherit"}}><span style={{fontSize:20}}>📤</span><div style={{textAlign:"left"}}><div style={{fontSize:15,fontWeight:600,color:"var(--text)"}}>백업 복구</div><div style={{fontSize:12,color:"var(--text3)"}}>CSV 또는 JSON 파일에서 복구</div></div></button><button onClick={()=>setShowSettings(false)} style={{width:"100%",padding:14,fontSize:15,fontWeight:600,borderRadius:14,border:"none",cursor:"pointer",background:"var(--bg)",color:"var(--text2)",fontFamily:"inherit",marginTop:16}}>닫기</button></BottomSheet>}
+
+{/* ===== 새 거래 추가 / 수정 폼 (개선된 레이아웃) ===== */}
+{showForm&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:100,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+<div style={{background:"var(--card)",borderRadius:"24px 24px 0 0",maxHeight:"92vh",overflowY:"auto",padding:"0 0 40px"}}>
+<div style={{padding:"14px 20px 0"}}>
+<div style={{width:36,height:4,background:"var(--divider)",borderRadius:2,margin:"0 auto 12px"}}/>
+<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+  <span style={{fontSize:17,fontWeight:800}}>{editId?"거래 수정":"새 거래 추가"}</span>
+  <button onClick={()=>{setShowForm(false);setEditId(null)}} style={{background:"var(--bg)",border:"none",borderRadius:10,width:32,height:32,fontSize:16,cursor:"pointer",color:"var(--text3)",display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
+</div>
+
+{/* 폼 레이아웃: 컴팩트하게 */}
+<div style={{display:"flex",flexDirection:"column",gap:8}}>
+
+{/* 공모주명 (전체 폭) */}
+<div>
+  <label style={S.label}>공모주명 *</label>
+  <input type="text" style={S.input} value={form.name} placeholder="예) 덕양에너젠" onChange={e=>hfc("name",e.target.value)}/>
+</div>
+
+{/* 상장일 + 증권사 (반반) */}
+<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+  <div><label style={S.label}>상장일 *</label><input type="date" style={S.input} value={form.date} onChange={e=>hfc("date",e.target.value)}/></div>
+  <div><label style={S.label}>증권사</label><select style={S.select} value={form.broker} onChange={e=>hfc("broker",e.target.value)}><option value="">선택</option>{BROKERS.map(b=><option key={b} value={b}>{b}</option>)}</select></div>
+</div>
+
+{/* 확정공모가 + 배정주 (반반) */}
+<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+  <div><label style={S.label}>확정공모가 (원)</label><CommaInput value={form.ipo_price} onChange={v=>hfc("ipo_price",v)} placeholder="0"/></div>
+  <div><label style={S.label}>배정주</label><CommaInput value={form.shares} onChange={v=>hfc("shares",v)} placeholder="0"/></div>
+</div>
+
+{/* 구분선 */}
+<div style={{borderTop:"1px solid var(--divider)",margin:"4px 0"}}/>
+
+{/* 매도가격 (전체 폭) */}
+<div>
+  <label style={S.label}>매도가격 (원)</label>
+  <CommaInput value={form.sell_price} onChange={v=>hfc("sell_price",v)} placeholder="0"/>
+</div>
+
+{/* 수수료 + 제세금 (반반) */}
+<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+  <div><label style={S.label}>수수료 (원)</label><CommaInput value={form.fee} onChange={v=>hfc("fee",v)} placeholder="2,000"/></div>
+  <div><label style={S.label}>제세금 (원)</label><CommaInput value={form.tax} onChange={v=>hfc("tax",v)} placeholder="0"/></div>
+</div>
+
+{/* 대출이자 (전체 폭) */}
+<div>
+  <label style={S.label}>대출이자 (원)</label>
+  <CommaInput value={form.interest} onChange={v=>hfc("interest",v)} placeholder="0"/>
+</div>
+
+{/* 구분선 */}
+<div style={{borderTop:"1px solid var(--divider)",margin:"4px 0"}}/>
+
+{/* 반납원금 (전체 폭, 자동계산) */}
+<div>
+  <label style={S.label}>반납원금 (=확정공모가×배정주)</label>
+  <CommaInput value={form.refund||autoRefund} onChange={v=>hfc("refund",v)} placeholder={autoRefund||"자동 계산"}/>
+  {autoRefund&&!form.refund&&<div style={{fontSize:10,color:"var(--text4)",marginTop:3}}>자동: {autoRefund}원</div>}
+</div>
+
+{/* 비고 */}
+<div>
+  <label style={S.label}>비고</label>
+  <input type="text" style={S.input} value={form.note} placeholder="메모" onChange={e=>hfc("note",e.target.value)}/>
+</div>
+
+{/* 진행상태 */}
+<div>
+  <label style={S.label}>진행상태</label>
+  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{STATUS_LIST.map(st=><button key={st} onClick={()=>hfc("status",st)} style={S.chip(st,form.status===st,dark)}>{st}</button>)}</div>
+</div>
+
+{/* 수익 미리보기 */}
+{form.sell_price&&form.shares&&form.ipo_price&&form.status!=="환불대기"&&<div style={{background:"var(--blue-bg)",borderRadius:12,padding:"12px 14px"}}>
+  <div style={{fontSize:11,color:"var(--blue)",fontWeight:700,marginBottom:8}}>수익 미리보기</div>
+  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6}}>
+    {(()=>{const base=toNum(form.ipo_price)*toNum(form.shares);const p2=pct(c.m,base);return[["실제수익",fmt(c.k)+"원",c.k>=0,false],["최종수익",(c.m>=0?"+":"")+c.m.toLocaleString("ko-KR")+"원",c.m>=0,true],["수익률",p2?(Number(p2)>=0?"+":"")+p2+"%":"-",Number(p2)>=0,true]].map(([l,v,pos,colored])=><div key={l} style={{textAlign:"center",background:"var(--card)",borderRadius:8,padding:"8px 4px"}}><div style={{fontSize:9,color:"var(--text3)",marginBottom:3}}>{l}</div><div style={{fontSize:12,fontWeight:700,color:colored?(pos?"var(--blue)":"var(--red)"):"var(--text)"}}>{v}</div></div>)})()}
+  </div>
+</div>}
+
+{/* 저장 버튼 */}
+<button onClick={handleSave} disabled={!form.name||!form.date} style={{...S.btn("p"),width:"100%",opacity:(!form.name||!form.date)?.4:1,marginTop:2}}>{editId?"수정 완료":"추가하기"}</button>
+
+</div>
+</div></div></div>}
+
+{/* ===== 삭제 확인 ===== */}
+{deleteId&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:100,display:"flex",alignItems:"flex-end"}}><div style={{background:"var(--card)",borderRadius:"24px 24px 0 0",width:"100%",padding:"28px 20px 50px"}}><div style={{fontSize:17,fontWeight:800,marginBottom:8}}>거래를 삭제할까요?</div><div style={{fontSize:14,color:"var(--text3)",marginBottom:24}}>삭제하면 되돌릴 수 없어요.</div><div style={{display:"flex",gap:8}}><button onClick={()=>setDeleteId(null)} style={S.btn("s")}>취소</button><button onClick={()=>handleDelete(deleteId)} style={S.btn("d")}>삭제</button></div></div></div>}
+
+</div>}
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
